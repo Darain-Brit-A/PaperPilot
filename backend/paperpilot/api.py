@@ -1,5 +1,6 @@
 import hashlib
 from contextlib import asynccontextmanager
+from datetime import date
 from typing import Literal
 from uuid import UUID
 
@@ -10,7 +11,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import config, db, topics
+from . import config, db, mock, planner, topics
 from .answer import answer
 from .auth import current_user
 from .embed import make_embedder
@@ -30,6 +31,27 @@ class Question(BaseModel):
 
 class Rename(BaseModel):
     name: str = Field(min_length=1, max_length=120)
+
+
+class Section(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    count: int = Field(ge=1, le=50)
+    marks: int = Field(ge=1, le=100)
+    choice: bool = False
+
+
+class Format(BaseModel):
+    sections: list[Section] = Field(min_length=1, max_length=10)
+
+
+class MockRequest(BaseModel):
+    seed: int = Field(default=1, ge=0, le=2**31)
+
+
+class PlanRequest(BaseModel):
+    exam_date: date
+    hours_per_day: float = Field(default=4, gt=0, le=16)
+    today: date | None = None  # the browser's date; the server may be in another timezone
 
 
 class DbCache:
@@ -160,5 +182,44 @@ def create_app(database_url: str | None = None, embedder=None, llm=None) -> Fast
         if not row:
             raise not_found()
         return row
+
+    def paper_format(conn, subject) -> dict:
+        if subject["format"]:
+            return subject["format"]
+        rows = conn.execute(
+            "select label, section, marks, choice_group from questions where document_id = (select d.id from documents d"
+            " where d.subject_id = %s and d.kind = 'paper' and d.status = 'ready'"
+            " order by d.created_at desc, d.filename desc limit 1) order by id", [subject["id"]]).fetchall()
+        return mock.format_of(rows)
+
+    @app.get("/subjects/{subject_id}/format")
+    def get_format(subject=Depends(own_subject), conn=Depends(get_conn)):
+        return paper_format(conn, subject)
+
+    @app.put("/subjects/{subject_id}/format")
+    def put_format(body: Format, subject=Depends(own_subject), conn=Depends(get_conn)):
+        conn.execute("update subjects set format = %s where id = %s", [Jsonb(body.model_dump()), subject["id"]])
+        return body
+
+    @app.post("/subjects/{subject_id}/mock")
+    def mock_paper(body: MockRequest, subject=Depends(own_subject), conn=Depends(get_conn)):
+        fmt = paper_format(conn, subject)
+        if not fmt["sections"]:
+            raise HTTPException(422, "Upload a past paper or set the paper format first")
+        questions = conn.execute(
+            "select q.id, q.marks, q.text, q.topic_id, t.name as topic from questions q"
+            " left join topics t on t.id = q.topic_id where q.subject_id = %s", [subject["id"]]).fetchall()
+        return mock.build(fmt, questions, body.seed)
+
+    @app.post("/subjects/{subject_id}/plan")
+    def revision_plan(body: PlanRequest, subject=Depends(own_subject), conn=Depends(get_conn)):
+        found = topics.report(conn, subject["id"])["topics"]
+        if body.exam_date <= (body.today or date.today()):
+            raise HTTPException(422, "The exam date must be after today")
+        if (body.exam_date - (body.today or date.today())).days > 366:
+            raise HTTPException(422, "Pick an exam date within a year")
+        if not found:
+            raise HTTPException(422, "Group the questions into topics first")
+        return planner.plan(found, body.today or date.today(), body.exam_date, body.hours_per_day)
 
     return app
