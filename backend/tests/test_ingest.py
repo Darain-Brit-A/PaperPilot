@@ -67,3 +67,9 @@ def test_document_stuck_after_three_attempts_is_failed(client, work, conn):
     conn.execute("update documents set status='processing', attempts=3, claimed_at=now() - interval '2 hours'")
     work()
     assert docs(client, sid)[0]["status"] == "failed"
+
+
+def test_huge_request_is_refused_before_it_is_read(client):
+    sid = subject(client)
+    r = client.post(f"/subjects/{sid}/documents", headers={"Content-Length": str(500 * 1024 * 1024)}, content=b"x")
+    assert r.status_code == 413

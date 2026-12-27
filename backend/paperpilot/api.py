@@ -96,6 +96,9 @@ def create_app(database_url: str | None = None, embedder=None, llm=None) -> Fast
     @app.middleware("http")
     async def reject_cross_site_writes(request: Request, call_next):
         # The dev user needs no token, so a foreign web page must not be able to post to us.
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > MAX_UPLOAD + 1024 * 1024:  # before the body is spooled to disk
+            return JSONResponse({"detail": "PDF is larger than 20 MB"}, 413)
         origin = request.headers.get("origin")
         if request.method not in ("GET", "HEAD", "OPTIONS") and origin and origin not in origins:
             return JSONResponse({"detail": "Origin not allowed"}, 403)

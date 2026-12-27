@@ -81,7 +81,7 @@ class GroqLLM:
     def name_topics(self, groups: list[list[str]]) -> list[str]:
         try:
             r = self._json(self.bulk_model, "Each item of the JSON array is a group of exam questions. Return one short topic "
-                           "name (2 to 4 words) per group, same order.", json.dumps(groups)[:12000], STRINGS_SCHEMA)
+                           "name (2 to 4 words) per group, same order.", json.dumps([[q[:150] for q in g[:2]] for g in groups]), STRINGS_SCHEMA)
         except LLMError:
             r = {"items": []}
         return r["items"] if len(r["items"]) == len(groups) else keyword_names(groups)
