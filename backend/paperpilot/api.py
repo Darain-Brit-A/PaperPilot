@@ -1,4 +1,5 @@
 import hashlib
+import secrets
 from contextlib import asynccontextmanager
 from datetime import date
 from typing import Literal
@@ -68,6 +69,10 @@ class DbCache:
     def __setitem__(self, key, reply):
         with db.connect(self.url) as conn:
             conn.execute("insert into llm_cache (key, reply) values (%s, %s) on conflict do nothing", [key, Jsonb(reply)])
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def not_found():
@@ -221,5 +226,37 @@ def create_app(database_url: str | None = None, embedder=None, llm=None) -> Fast
         if not found:
             raise HTTPException(422, "Group the questions into topics first")
         return planner.plan(found, body.today or date.today(), body.exam_date, body.hours_per_day)
+
+    @app.post("/subjects/{subject_id}/shares", status_code=201)
+    def create_share(subject=Depends(own_subject), conn=Depends(get_conn)):
+        token = secrets.token_urlsafe(32)
+        row = conn.execute("insert into shares (subject_id, token_hash) values (%s, %s) returning id, created_at",
+                           [subject["id"], token_hash(token)]).fetchone()
+        return row | {"token": token}  # shown once; only the hash is stored
+
+    @app.get("/subjects/{subject_id}/shares")
+    def list_shares(subject=Depends(own_subject), conn=Depends(get_conn)):
+        return conn.execute("select id, created_at from shares where subject_id = %s and revoked_at is null"
+                            " order by created_at", [subject["id"]]).fetchall()
+
+    @app.delete("/shares/{share_id}", status_code=204)
+    def revoke_share(share_id: UUID, user=Depends(current_user), conn=Depends(get_conn)):
+        row = conn.execute("update shares h set revoked_at = now() from subjects s where h.id = %s and s.id = h.subject_id"
+                           " and s.owner = %s and h.revoked_at is null returning h.id", [share_id, user]).fetchone()
+        if not row:
+            raise not_found()
+
+    @app.get("/shared/{token}")
+    def shared_bank(token: str, conn=Depends(get_conn)):
+        row = conn.execute("select s.id, s.name from shares h join subjects s on s.id = h.subject_id"
+                           " where h.token_hash = %s and h.revoked_at is null", [token_hash(token)]).fetchone()
+        if not row:
+            raise not_found()
+        # Question bank only: no notes, no files, no file names.
+        fields = ("label", "marks", "text")
+        return {"subject": row["name"], "topics": [
+            {"name": t["name"], "frequency": t["frequency"], "weight": t["weight"],
+             "questions": [{k: q[k] for k in fields} for q in t["questions"]]}
+            for t in topics.report(conn, row["id"])["topics"]]}
 
     return app
