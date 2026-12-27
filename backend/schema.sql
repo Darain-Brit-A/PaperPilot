@@ -72,6 +72,13 @@ create table if not exists llm_cache (
   created_at timestamptz not null default now()
 );
 
+create table if not exists llm_usage (
+  owner uuid not null,
+  day date not null,
+  calls int not null,
+  primary key (owner, day)
+);
+
 -- Postgres does not index foreign keys itself; cascading deletes and owner lookups need these.
 create index if not exists subjects_owner on subjects (owner);
 create index if not exists chunks_document on chunks (document_id);
@@ -88,3 +95,4 @@ alter table topics enable row level security;
 alter table questions enable row level security;
 alter table shares enable row level security;
 alter table llm_cache enable row level security;
+alter table llm_usage enable row level security;

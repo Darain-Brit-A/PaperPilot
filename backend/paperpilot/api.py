@@ -61,16 +61,16 @@ class PlanRequest(BaseModel):
 class DbCache:
     """Every model reply is stored: the free plan allows about 100 requests a day."""
 
-    def __init__(self, url):
-        self.url = url
+    def __init__(self, pool):
+        self.pool = pool
 
     def get(self, key):
-        with db.connect(self.url) as conn:
+        with self.pool.connection() as conn:
             row = conn.execute("select reply from llm_cache where key = %s", [key]).fetchone()
         return row and row["reply"]
 
     def __setitem__(self, key, reply):
-        with db.connect(self.url) as conn:
+        with self.pool.connection() as conn:
             conn.execute("insert into llm_cache (key, reply) values (%s, %s) on conflict do nothing", [key, Jsonb(reply)])
 
 
@@ -90,8 +90,11 @@ def create_app(database_url: str | None = None, embedder=None, llm=None) -> Fast
         with db.connect(url) as conn:
             db.apply_schema(conn)
         app.state.embedder = embedder or make_embedder()
-        app.state.llm = llm or make_llm(DbCache(url))
-        yield
+        # The cache has its own pool: a request holding a connection while it waits on the model
+        # must not queue behind other requests for a second one.
+        with db.pool(url, 10) as app.state.pool, db.pool(url, 2) as cache_pool:
+            app.state.llm = llm or make_llm(DbCache(cache_pool))
+            yield
 
     app = FastAPI(title="PaperPilot", lifespan=lifespan)
     origins = [o.strip() for o in config.get("WEB_ORIGIN", "http://localhost:3000").split(",")]
@@ -112,7 +115,7 @@ def create_app(database_url: str | None = None, embedder=None, llm=None) -> Fast
                        allowed_hosts=config.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(","))
 
     def get_conn():
-        with db.connect(url) as conn:
+        with app.state.pool.connection() as conn:
             yield conn
 
     def own_subject(subject_id: UUID, user: UUID = Depends(current_user), conn=Depends(get_conn)) -> dict:
@@ -124,13 +127,38 @@ def create_app(database_url: str | None = None, embedder=None, llm=None) -> Fast
     # shortcut: counts live in this process. With more than one API instance, move them to Postgres.
     recent: dict[UUID, deque] = defaultdict(deque)
 
-    def llm_quota(user: UUID = Depends(current_user)):
+    tickets: dict[str, tuple[UUID, UUID, float]] = {}  # one upload each; same single-process limit as above
+
+    def llm_quota(user: UUID = Depends(current_user), conn=Depends(get_conn)):
         now, calls = time.monotonic(), recent[user]
         while calls and now - calls[0] > 60:
             calls.popleft()
         if len(calls) >= LLM_CALLS_PER_MINUTE:
             raise HTTPException(429, "Too many requests. Wait a minute and try again.")
         calls.append(now)
+        used = conn.execute(
+            "insert into llm_usage (owner, day, calls) values (%s, current_date, 1) on conflict (owner, day)"
+            " do update set calls = llm_usage.calls + 1 returning calls", [user]).fetchone()["calls"]
+        if used > int(config.get("LLM_DAILY_LIMIT", "50")):
+            raise HTTPException(429, "Daily limit reached. Try again tomorrow.")
+
+    def uploader(subject_id: UUID, request: Request, conn=Depends(get_conn)) -> dict:
+        """Signed-in owner, or a ticket the owner asked for: large files skip the web app's proxy."""
+        ticket = request.headers.get("x-upload-ticket")
+        if not ticket:
+            return own_subject(subject_id, current_user(request), conn)
+        owner, subject, expires = tickets.pop(ticket, (None, None, 0))
+        if subject != subject_id or expires < time.monotonic():
+            raise HTTPException(401, "Upload ticket is invalid or expired")
+        return {"id": subject, "owner": owner}
+
+    @app.post("/subjects/{subject_id}/upload-ticket", status_code=201)
+    def upload_ticket(subject=Depends(own_subject)):
+        for old in [t for t, (_, _, expires) in tickets.items() if expires < time.monotonic()]:
+            tickets.pop(old, None)
+        ticket = secrets.token_urlsafe(32)
+        tickets[ticket] = (subject["owner"], subject["id"], time.monotonic() + 60)
+        return {"ticket": ticket}
 
     @app.get("/health")
     def health(conn=Depends(get_conn)):
@@ -154,13 +182,20 @@ def create_app(database_url: str | None = None, embedder=None, llm=None) -> Fast
 
     @app.post("/subjects/{subject_id}/documents", status_code=201)
     def upload(response: Response, kind: Literal["paper", "notes"] = Form(), file: UploadFile = File(),
-               subject=Depends(own_subject), conn=Depends(get_conn)):
+               subject=Depends(uploader), conn=Depends(get_conn)):
         data = file.file.read(MAX_UPLOAD + 1)
         if len(data) > MAX_UPLOAD:
             raise HTTPException(413, "PDF is larger than 20 MB")
         if not data.startswith(b"%PDF-"):
             raise HTTPException(415, "Only PDF files are accepted")
         digest = hashlib.sha256(data).hexdigest()
+        stored = conn.execute(
+            "select coalesce(sum(octet_length(d.content)), 0) as bytes from documents d join subjects s"
+            " on s.id = d.subject_id where s.owner = %s and not (d.subject_id = %s and d.sha256 = %s)",
+            [subject["owner"], subject["id"], digest]).fetchone()["bytes"]
+        limit = int(config.get("STORAGE_LIMIT_MB", "200"))
+        if stored + len(data) > limit * 1024 * 1024:
+            raise HTTPException(413, f"Storage limit of {limit} MB reached. Delete a file first.")
         row = conn.execute(
             "insert into documents (subject_id, kind, filename, sha256, content) values (%s,%s,%s,%s,%s)"
             " on conflict (subject_id, sha256) do nothing returning id, status",

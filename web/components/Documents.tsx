@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, upload as uploadFile } from "@/lib/api";
 import { errorClass, useAction } from "./useAction";
 
 type Doc = { id: string; kind: string; filename: string; status: string; error: string | null; pages: number | null; unparsed_pages: number[] };
@@ -28,7 +28,7 @@ export default function Documents({ id }: { id: string }) {
         const body = new FormData();
         body.set("kind", String(data.get("kind")));
         body.set("file", file);
-        await api(`/subjects/${id}/documents`, { method: "POST", body });
+        await uploadFile(id, body);
       }
       form.reset();
       await load();

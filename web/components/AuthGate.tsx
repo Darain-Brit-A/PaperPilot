@@ -1,18 +1,19 @@
 "use client";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/api";
+import { signInRequired } from "@/lib/api";
 
 export default function AuthGate({ children }: { children: React.ReactNode }) {
   const path = usePathname();
-  const [signedIn, setSignedIn] = useState<boolean | null>(supabase ? null : true);
+  const [signedIn, setSignedIn] = useState<boolean | null>(signInRequired ? null : true);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => setSignedIn(!!data.session));
-    const { data } = supabase.auth.onAuthStateChange((_, session) => setSignedIn(!!session));
-    return () => data.subscription.unsubscribe();
+    if (!signInRequired) return;
+    fetch("/api/session").then((r) => r.json()).then((s) => setSignedIn(s.signedIn), () => setSignedIn(false));
+    const out = () => setSignedIn(false);
+    window.addEventListener("signed-out", out);
+    return () => window.removeEventListener("signed-out", out);
   }, []);
 
   // Shared question banks are readable without an account.
@@ -21,9 +22,9 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   if (signedIn)
     return (
       <>
-        {supabase && (
+        {signInRequired && (
           <div className="mb-3 text-right print:hidden">
-            <button className="btn-quiet" onClick={() => supabase!.auth.signOut()}>Sign out</button>
+            <button className="btn-quiet" onClick={() => fetch("/api/session", { method: "DELETE" }).then(() => setSignedIn(false))}>Sign out</button>
           </div>
         )}
         {children}
@@ -35,10 +36,14 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     const form = new FormData(e.currentTarget);
     const credentials = { email: String(form.get("email")), password: String(form.get("password")) };
     const signUp = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "up";
-    const { error } = signUp
-      ? await supabase!.auth.signUp(credentials)
-      : await supabase!.auth.signInWithPassword(credentials);
-    setMessage(error ? error.message : signUp ? "Check your email to confirm the account." : "");
+    const reply = await fetch("/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...credentials, signUp }),
+    });
+    const data = await reply.json().catch(() => ({}));
+    if (data.signedIn) setSignedIn(true);
+    setMessage(!reply.ok ? (data.detail ?? "Sign-in failed") : data.signedIn ? "" : "Check your email to confirm the account.");
   }
 
   return (

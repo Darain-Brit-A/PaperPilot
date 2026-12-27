@@ -80,14 +80,16 @@ Never put the Supabase service-role key or the Groq key in `web/`.
 
 - Without `SUPABASE_URL` there is one fixed local user and no password. Keep the API on `127.0.0.1`. With
   `APP_ENV=production` and no `SUPABASE_URL`, the API refuses requests.
-- With Supabase, each request needs a JWT, verified against the project's JWKS. Every query filters by owner. Row level
+- With Supabase, tokens are kept in httpOnly cookies by the web app's server, which forwards API calls. PDFs go
+  straight to the API with a one-use upload ticket. Each request needs a JWT, verified against the project's JWKS. Every query filters by owner. Row level
   security is on with no policies, so Supabase's public REST API exposes nothing.
 - Uploads must start with the PDF signature and be 20 MB or less; the worker reads at most 200 pages. PDFs from
   strangers are still untrusted input to a PDF parser.
 - Share links hold a random token; only its hash is stored. The token is part of the URL, so server logs record it.
   Revoke a link if it leaks.
-- Asking and topic grouping are limited to 10 requests a minute per user, counted in one API process. There is no daily
-  quota or storage quota. Add them before letting strangers sign up.
+- Asking and topic grouping are limited to 10 requests a minute per user, counted in one API process, and to 50 a day
+  (`LLM_DAILY_LIMIT`). Each user can store 200 MB (`STORAGE_LIMIT_MB`). Upload tickets also live in one process.
+- `pillow` 13.0.0 has an open advisory (CVE-2026-137940) in `ImageMath`, which nothing here calls. Upgrade when a fix ships.
 
 ## Deploy (not done, not tested on a host)
 

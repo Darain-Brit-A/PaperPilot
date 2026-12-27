@@ -1,12 +1,21 @@
 import psycopg
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
 from . import config
 
 
+# prepare_threshold=None: Supabase's transaction pooler rejects prepared statements.
+OPTIONS = {"autocommit": True, "row_factory": dict_row, "prepare_threshold": None}
+
+
 def connect(url: str | None = None) -> psycopg.Connection:
-    # prepare_threshold=None: Supabase's transaction pooler rejects prepared statements.
-    return psycopg.connect(url or config.database_url(), autocommit=True, row_factory=dict_row, prepare_threshold=None)
+    return psycopg.connect(url or config.database_url(), **OPTIONS)
+
+
+def pool(url: str, size: int) -> ConnectionPool:
+    # check: hosted Postgres drops idle connections, so test each one before handing it out.
+    return ConnectionPool(url, kwargs=OPTIONS, min_size=1, max_size=size, check=ConnectionPool.check_connection, open=True)
 
 
 def apply_schema(conn: psycopg.Connection) -> None:
