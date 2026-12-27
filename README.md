@@ -135,7 +135,7 @@ off-topic ones. That measures the stand-in, not a language model.
 - Real Groq replies: the client is tested against a fake HTTP server only.
 - Tamil translation quality, and Tamil questions end to end with a real model.
 - Supabase sign-in and database (JWT checks are tested with a locally generated key).
-- Any deployment, including building the Dockerfile.
+- Any deployment. The API image was built and answered `/health` locally, but has not run on a host.
 - Real university papers. The question splitter expects numbering like `6. (a) ... (13)` with `PART A` headings; unread
   pages are flagged in the Files tab. Two-column layouts, tables and Tamil-language PDFs are untested.
 - The video is not recorded.
