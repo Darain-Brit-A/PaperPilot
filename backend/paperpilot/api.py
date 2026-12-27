@@ -1,25 +1,111 @@
+import hashlib
 from contextlib import asynccontextmanager
+from typing import Literal
+from uuid import UUID
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import config, db
+from .auth import current_user
+from .embed import make_embedder
+from .llm import FakeLLM
+
+MAX_UPLOAD = 20 * 1024 * 1024
 
 
-def create_app(database_url: str | None = None) -> FastAPI:
+class NewSubject(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+def not_found():
+    return HTTPException(404, "Not found")
+
+
+def create_app(database_url: str | None = None, embedder=None, llm=None) -> FastAPI:
     url = database_url or config.database_url()
 
     @asynccontextmanager
     async def lifespan(app):
         with db.connect(url) as conn:
             db.apply_schema(conn)
+        app.state.embedder = embedder or make_embedder()
+        app.state.llm = llm or FakeLLM()
         yield
 
     app = FastAPI(title="PaperPilot", lifespan=lifespan)
+    origins = [o.strip() for o in config.get("WEB_ORIGIN", "http://localhost:3000").split(",")]
+
+    @app.middleware("http")
+    async def reject_cross_site_writes(request: Request, call_next):
+        # The dev user needs no token, so a foreign web page must not be able to post to us.
+        origin = request.headers.get("origin")
+        if request.method not in ("GET", "HEAD", "OPTIONS") and origin and origin not in origins:
+            return JSONResponse({"detail": "Origin not allowed"}, 403)
+        return await call_next(request)
+
+    app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["*"], allow_headers=["*"])
+    app.add_middleware(TrustedHostMiddleware,
+                       allowed_hosts=config.get("ALLOWED_HOSTS", "localhost,127.0.0.1").split(","))
+
+    def get_conn():
+        with db.connect(url) as conn:
+            yield conn
+
+    def own_subject(subject_id: UUID, user: UUID = Depends(current_user), conn=Depends(get_conn)) -> dict:
+        row = conn.execute("select * from subjects where id = %s and owner = %s", [subject_id, user]).fetchone()
+        if not row:
+            raise not_found()
+        return row
 
     @app.get("/health")
-    def health():
-        with db.connect(url) as conn:
-            conn.execute("select 1")
-        return {"ok": True, "llm": "groq" if config.get("GROQ_API_KEY") else "demo"}
+    def health(conn=Depends(get_conn)):
+        conn.execute("select 1")
+        return {"ok": True, "llm": "demo" if app.state.llm.demo else "groq"}
+
+    @app.get("/subjects")
+    def list_subjects(user=Depends(current_user), conn=Depends(get_conn)):
+        return conn.execute("select id, name from subjects where owner = %s order by created_at", [user]).fetchall()
+
+    @app.post("/subjects", status_code=201)
+    def create_subject(body: NewSubject, user=Depends(current_user), conn=Depends(get_conn)):
+        return conn.execute("insert into subjects (owner, name) values (%s, %s) returning id, name",
+                            [user, body.name.strip()]).fetchone()
+
+    @app.get("/subjects/{subject_id}/documents")
+    def list_documents(subject=Depends(own_subject), conn=Depends(get_conn)):
+        return conn.execute(
+            "select id, kind, filename, status, error, pages, unparsed_pages from documents"
+            " where subject_id = %s order by created_at", [subject["id"]]).fetchall()
+
+    @app.post("/subjects/{subject_id}/documents", status_code=201)
+    def upload(response: Response, kind: Literal["paper", "notes"] = Form(), file: UploadFile = File(),
+               subject=Depends(own_subject), conn=Depends(get_conn)):
+        data = file.file.read(MAX_UPLOAD + 1)
+        if len(data) > MAX_UPLOAD:
+            raise HTTPException(413, "PDF is larger than 20 MB")
+        if not data.startswith(b"%PDF-"):
+            raise HTTPException(415, "Only PDF files are accepted")
+        digest = hashlib.sha256(data).hexdigest()
+        row = conn.execute(
+            "insert into documents (subject_id, kind, filename, sha256, content) values (%s,%s,%s,%s,%s)"
+            " on conflict (subject_id, sha256) do nothing returning id, status",
+            [subject["id"], kind, (file.filename or "upload.pdf")[-200:], digest, data]).fetchone()
+        if row:
+            return row
+        response.status_code = 200
+        return conn.execute("select id, status from documents where subject_id = %s and sha256 = %s",
+                            [subject["id"], digest]).fetchone()
+
+    @app.delete("/documents/{document_id}", status_code=204)
+    def delete_document(document_id: UUID, user=Depends(current_user), conn=Depends(get_conn)):
+        row = conn.execute(
+            "delete from documents d using subjects s where d.id = %s and s.id = d.subject_id and s.owner = %s"
+            " returning d.id", [document_id, user]).fetchone()
+        if not row:
+            raise not_found()
 
     return app

@@ -1,10 +1,11 @@
 from fastapi.testclient import TestClient
 
 from paperpilot.api import create_app
+from paperpilot.embed import HashEmbedder
 
 
 def test_health_needs_no_secrets(conn, db_url):
-    with TestClient(create_app(database_url=db_url)) as client:
+    with TestClient(create_app(database_url=db_url, embedder=HashEmbedder()), base_url="http://localhost") as client:
         r = client.get("/health")
     assert r.status_code == 200
     assert r.json()["llm"] == "demo"

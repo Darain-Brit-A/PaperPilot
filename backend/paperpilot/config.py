@@ -21,4 +21,4 @@ def get(name: str, default: str = "") -> str:
 
 
 def database_url() -> str:
-    return get("DATABASE_URL", "postgresql://paperpilot:paperpilot@localhost:54329/paperpilot")
+    return get("DATABASE_URL", "postgresql://paperpilot:paperpilot@127.0.0.1:54329/paperpilot")
