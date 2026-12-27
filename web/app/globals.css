@@ -1,1 +1,25 @@
 @import "tailwindcss";
+
+@theme inline {
+  --color-paper: #f6f3ec;
+  --color-sheet: #fffdf8;
+  --color-ink: #17233c;
+  --color-muted: #5b6477;
+  --color-rule: #d9d2c2;
+  --color-pen: #b3261e;
+  --color-mark: #ffe9a3;
+  --font-sans: var(--font-body), var(--font-tamil), system-ui, sans-serif;
+  --font-serif: var(--font-head), var(--font-tamil), Georgia, serif;
+}
+
+body { @apply bg-paper text-ink font-sans antialiased; }
+h1, h2, h3 { @apply font-serif; }
+
+@layer components {
+  .sheet { @apply bg-sheet border border-rule rounded-md p-4 sm:p-6; }
+  .btn { @apply inline-flex items-center justify-center rounded-md bg-ink px-4 py-2 text-sm font-medium text-sheet hover:bg-ink/90 disabled:opacity-50 cursor-pointer disabled:cursor-default; }
+  .btn-quiet { @apply inline-flex items-center justify-center rounded-md border border-rule px-3 py-1.5 text-sm hover:border-ink cursor-pointer disabled:opacity-50; }
+  .field { @apply w-full rounded-md border border-rule bg-sheet px-3 py-2 text-sm focus:border-ink focus:outline-2 focus:outline-ink/30; }
+}
+
+:focus-visible { outline: 2px solid var(--color-pen); outline-offset: 2px; }
