@@ -37,3 +37,11 @@ def test_rate_limit_is_a_clear_error_and_not_cached():
     with pytest.raises(LLMError, match="limit"):
         groq(lambda r: httpx.Response(429), cache).to_english("x")
     assert cache == {}
+
+
+def test_demo_mode_does_not_glue_a_heading_onto_a_sentence():
+    from paperpilot.llm import FakeLLM
+
+    chunk = {"id": 1, "page": 3, "text": "Unit 3: Deadlocks\nA race condition depends on order.\nA deadlock needs four\nconditions."}
+    claims = FakeLLM().answer("What are the four conditions for deadlock?", [chunk])["claims"]
+    assert [c["text"] for c in claims] == ["A deadlock needs four conditions."]

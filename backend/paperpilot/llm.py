@@ -112,7 +112,8 @@ class FakeLLM:
         need = max(1, math.ceil(len(wanted) * 0.6))
         found = []
         for c in chunks:
-            for sentence in re.split(r"(?<=[.!?])\s+", c["text"]):
+            # Also break before a capitalised new line, so a heading is not part of the next sentence.
+            for sentence in re.split(r"(?<=[.!?])\s+|\n(?=[A-Z])", c["text"]):
                 score = len(wanted & words(sentence))
                 if score >= need:
                     found.append((score, {"text": " ".join(sentence.split()), "chunk_id": c["id"], "quote": sentence}))

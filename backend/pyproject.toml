@@ -15,7 +15,7 @@ dependencies = [
 
 [dependency-groups]
 worker = ["docling"]
-dev = ["pytest", "reportlab", "pillow"]
+dev = ["pytest", "reportlab", "pillow", "pypdfium2"]
 
 [tool.uv]
 default-groups = ["dev", "worker"]

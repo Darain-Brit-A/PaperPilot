@@ -1307,6 +1307,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "pillow" },
+    { name = "pypdfium2" },
     { name = "pytest" },
     { name = "reportlab" },
 ]
@@ -1329,6 +1330,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "pillow" },
+    { name = "pypdfium2" },
     { name = "pytest" },
     { name = "reportlab" },
 ]
