@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { errorClass, useAction } from "./useAction";
 
-type Answer = { answerable: boolean; translated: boolean; claims: { text: string; quote: string; page: number; filename: string }[] };
+type Answer = { answerable: boolean; translated: boolean; demo: boolean; claims: { text: string; quote: string; page: number; filename: string }[] };
 
 export default function Ask({ id }: { id: string }) {
   const [lang, setLang] = useState<"en" | "ta">("en");
@@ -37,6 +37,7 @@ export default function Ask({ id }: { id: string }) {
           <div className="sheet">
             <h2 className="text-xl">Not in your notes</h2>
             <p className="text-muted text-sm">No passage in the uploaded notes supports an answer, so none is given.</p>
+            {answer.demo && <p className="text-pen mt-2 text-sm">Demo mode only matches English words, so it can miss answers that are there. Add a Groq key for real answers and Tamil.</p>}
           </div>
         )}
         {answer?.answerable && (

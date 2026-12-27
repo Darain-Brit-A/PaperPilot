@@ -2,7 +2,7 @@
 # with the same DATABASE_URL.
 FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
 WORKDIR /app
-ENV UV_COMPILE_BYTECODE=1 MODEL_CACHE=/app/models
+ENV UV_COMPILE_BYTECODE=1 MODEL_CACHE=/app/models APP_ENV=production
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-group worker --no-install-project
 COPY paperpilot paperpilot
