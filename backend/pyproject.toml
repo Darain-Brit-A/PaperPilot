@@ -1,0 +1,28 @@
+[project]
+name = "paperpilot"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi",
+  "uvicorn[standard]",
+  "psycopg[binary,pool]",
+  "python-multipart",
+  "pyjwt[crypto]",
+  "httpx",
+  "numpy",
+  "fastembed",
+]
+
+[dependency-groups]
+worker = ["docling"]
+dev = ["pytest", "reportlab", "pillow"]
+
+[tool.uv]
+default-groups = ["dev", "worker"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
