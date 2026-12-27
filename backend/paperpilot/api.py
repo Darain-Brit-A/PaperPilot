@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import config, db
+from . import config, db, topics
 from .answer import answer
 from .auth import current_user
 from .embed import make_embedder
@@ -26,6 +26,10 @@ class NewSubject(BaseModel):
 class Question(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     lang: Literal["en", "ta"] = "en"
+
+
+class Rename(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
 
 
 class DbCache:
@@ -138,5 +142,23 @@ def create_app(database_url: str | None = None, embedder=None, llm=None) -> Fast
     @app.post("/subjects/{subject_id}/ask")
     def ask(body: Question, subject=Depends(own_subject), conn=Depends(get_conn)):
         return answer(conn, subject["id"], body.question, body.lang, app.state.llm, app.state.embedder)
+
+    @app.get("/subjects/{subject_id}/topics")
+    def get_topics(subject=Depends(own_subject), conn=Depends(get_conn)):
+        return topics.report(conn, subject["id"])
+
+    @app.post("/subjects/{subject_id}/topics/rebuild")
+    def rebuild_topics(subject=Depends(own_subject), conn=Depends(get_conn)):
+        topics.rebuild(conn, subject["id"], app.state.llm, topics.threshold(app.state.embedder))
+        return topics.report(conn, subject["id"])
+
+    @app.patch("/topics/{topic_id}")
+    def rename_topic(topic_id: UUID, body: Rename, user=Depends(current_user), conn=Depends(get_conn)):
+        row = conn.execute(
+            "update topics t set name = %s, renamed = true from subjects s where t.id = %s and s.id = t.subject_id"
+            " and s.owner = %s returning t.id, t.name", [body.name.strip(), topic_id, user]).fetchone()
+        if not row:
+            raise not_found()
+        return row
 
     return app

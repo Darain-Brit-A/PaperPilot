@@ -11,6 +11,8 @@ DIM = 384
 class HashEmbedder:
     """Offline fake: bag of hashed words. Deterministic, no model download."""
 
+    topic_threshold = 0.6
+
     def passages(self, texts: list[str]) -> list[np.ndarray]:
         out = []
         for text in texts:
@@ -28,6 +30,8 @@ class HashEmbedder:
 
 
 class FastEmbedder:
+    topic_threshold = 0.8
+
     def __init__(self):
         from fastembed import TextEmbedding
 

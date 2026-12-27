@@ -4,6 +4,8 @@ import time
 
 from . import db
 from .chunking import chunk_page
+from .llm import STOP
+from .questions import extract
 
 MAX_ATTEMPTS = 3
 log = logging.getLogger("paperpilot.worker")
@@ -28,12 +30,16 @@ def process_one(conn, parser, embedder) -> bool:
         pages = parser.parse(bytes(doc["content"]))
         if not any(p.strip() for p in pages):
             raise ValueError("no text found")
+        unparsed = []
         with conn.transaction():
             conn.execute("delete from chunks where document_id = %s", [doc["id"]])
+            conn.execute("delete from questions where document_id = %s", [doc["id"]])
             if doc["kind"] == "notes":
                 _store_chunks(conn, doc, pages, embedder)
-            conn.execute("update documents set status = 'ready', error = null, pages = %s where id = %s",
-                         [len(pages), doc["id"]])
+            else:
+                unparsed = _store_questions(conn, doc, pages, embedder)
+            conn.execute("update documents set status = 'ready', error = null, pages = %s, unparsed_pages = %s"
+                         " where id = %s", [len(pages), unparsed, doc["id"]])
     except Exception as e:
         log.exception("document %s failed", doc["id"])
         conn.execute("update documents set status = 'failed', error = %s where id = %s",
@@ -46,6 +52,22 @@ def _store_chunks(conn, doc, pages, embedder):
     for (page, chunk), v in zip(rows, embedder.passages([c for _, c in rows])):
         conn.execute("insert into chunks (document_id, subject_id, page, text, embedding) values (%s,%s,%s,%s,%s::vector)",
                      [doc["id"], doc["subject_id"], page, chunk, db.vec(v)])
+
+
+def _topic_text(text):
+    """Drop "Explain", "Define" and friends so questions group by subject matter, not by verb."""
+    return " ".join(w for w in text.split() if w.lower().strip(".,:?") not in STOP) or text
+
+
+def _store_questions(conn, doc, pages, embedder):
+    questions, unparsed = extract(pages)
+    for q, v in zip(questions, embedder.passages([_topic_text(q["text"]) for q in questions])):
+        conn.execute(
+            "insert into questions (subject_id, document_id, label, section, marks, page, choice_group, text, embedding)"
+            " values (%s,%s,%s,%s,%s,%s,%s,%s,%s::vector)",
+            [doc["subject_id"], doc["id"], q["label"], q["section"], q["marks"], q["page"], q["choice_group"], q["text"],
+             db.vec(v)])
+    return unparsed
 
 
 def main():

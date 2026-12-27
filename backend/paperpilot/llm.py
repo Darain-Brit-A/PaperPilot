@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import re
+from collections import Counter
 
 import httpx
 
@@ -77,11 +78,28 @@ class GroqLLM:
                        question, STRINGS_SCHEMA)
         return (r["items"] or [question])[0]
 
+    def name_topics(self, groups: list[list[str]]) -> list[str]:
+        try:
+            r = self._json(self.bulk_model, "Each item of the JSON array is a group of exam questions. Return one short topic "
+                           "name (2 to 4 words) per group, same order.", json.dumps(groups)[:12000], STRINGS_SCHEMA)
+        except LLMError:
+            r = {"items": []}
+        return r["items"] if len(r["items"]) == len(groups) else keyword_names(groups)
+
     def to_tamil(self, texts: list[str]) -> list[str] | None:
         r = self._json(self.answer_model, "Translate each string of the JSON array into clear Tamil for a student. Keep "
                        "technical terms in English in brackets where useful. Return the same number of items, same order.",
                        json.dumps(texts), STRINGS_SCHEMA)
         return r["items"] if len(r["items"]) == len(texts) else None
+
+
+def keyword_names(groups: list[list[str]]) -> list[str]:
+    names = []
+    for group in groups:
+        found = [w for text in group for w in re.findall(r"[a-z']{3,}", text.lower()) if w not in STOP]
+        top = [w for w, _ in Counter(found).most_common(2)]
+        names.append(" / ".join(top).capitalize() or "Other")
+    return names
 
 
 class FakeLLM:
@@ -103,6 +121,9 @@ class FakeLLM:
 
     def to_english(self, question: str) -> str:
         return question
+
+    def name_topics(self, groups):
+        return keyword_names(groups)
 
     def to_tamil(self, texts: list[str]) -> list[str] | None:
         return None
