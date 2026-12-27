@@ -1,5 +1,7 @@
 import hashlib
 import secrets
+import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from datetime import date
 from typing import Literal
@@ -19,6 +21,7 @@ from .embed import make_embedder
 from .llm import LLMError, make_llm
 
 MAX_UPLOAD = 20 * 1024 * 1024
+LLM_CALLS_PER_MINUTE = 10  # per user; Groq's free plan is small and shared by everyone
 
 
 class NewSubject(BaseModel):
@@ -118,6 +121,17 @@ def create_app(database_url: str | None = None, embedder=None, llm=None) -> Fast
             raise not_found()
         return row
 
+    # shortcut: counts live in this process. With more than one API instance, move them to Postgres.
+    recent: dict[UUID, deque] = defaultdict(deque)
+
+    def llm_quota(user: UUID = Depends(current_user)):
+        now, calls = time.monotonic(), recent[user]
+        while calls and now - calls[0] > 60:
+            calls.popleft()
+        if len(calls) >= LLM_CALLS_PER_MINUTE:
+            raise HTTPException(429, "Too many requests. Wait a minute and try again.")
+        calls.append(now)
+
     @app.get("/health")
     def health(conn=Depends(get_conn)):
         conn.execute("select 1")
@@ -169,7 +183,7 @@ def create_app(database_url: str | None = None, embedder=None, llm=None) -> Fast
     def llm_error(request, error):
         return JSONResponse({"detail": str(error)}, 503)
 
-    @app.post("/subjects/{subject_id}/ask")
+    @app.post("/subjects/{subject_id}/ask", dependencies=[Depends(llm_quota)])
     def ask(body: Question, subject=Depends(own_subject), conn=Depends(get_conn)):
         return answer(conn, subject["id"], body.question, body.lang, app.state.llm, app.state.embedder)
 
@@ -177,7 +191,7 @@ def create_app(database_url: str | None = None, embedder=None, llm=None) -> Fast
     def get_topics(subject=Depends(own_subject), conn=Depends(get_conn)):
         return topics.report(conn, subject["id"])
 
-    @app.post("/subjects/{subject_id}/topics/rebuild")
+    @app.post("/subjects/{subject_id}/topics/rebuild", dependencies=[Depends(llm_quota)])
     def rebuild_topics(subject=Depends(own_subject), conn=Depends(get_conn)):
         topics.rebuild(conn, subject["id"], app.state.llm, topics.threshold(app.state.embedder))
         return topics.report(conn, subject["id"])

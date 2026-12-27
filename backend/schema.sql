@@ -72,6 +72,14 @@ create table if not exists llm_cache (
   created_at timestamptz not null default now()
 );
 
+-- Postgres does not index foreign keys itself; cascading deletes and owner lookups need these.
+create index if not exists subjects_owner on subjects (owner);
+create index if not exists chunks_document on chunks (document_id);
+create index if not exists topics_subject on topics (subject_id);
+create index if not exists questions_document on questions (document_id);
+create index if not exists questions_topic on questions (topic_id);
+create index if not exists shares_subject on shares (subject_id);
+
 -- RLS on with no policies: Supabase's public REST API can read nothing; the backend connects as owner.
 alter table subjects enable row level security;
 alter table documents enable row level security;

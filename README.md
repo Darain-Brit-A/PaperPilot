@@ -86,7 +86,8 @@ Never put the Supabase service-role key or the Groq key in `web/`.
   strangers are still untrusted input to a PDF parser.
 - Share links hold a random token; only its hash is stored. The token is part of the URL, so server logs record it.
   Revoke a link if it leaks.
-- There is no rate limiting or per-user quota. Add one before letting strangers sign up.
+- Asking and topic grouping are limited to 10 requests a minute per user, counted in one API process. There is no daily
+  quota or storage quota. Add them before letting strangers sign up.
 
 ## Deploy (not done, not tested on a host)
 
