@@ -6,19 +6,42 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import config, db
+from .answer import answer
 from .auth import current_user
 from .embed import make_embedder
-from .llm import FakeLLM
+from .llm import LLMError, make_llm
 
 MAX_UPLOAD = 20 * 1024 * 1024
 
 
 class NewSubject(BaseModel):
     name: str = Field(min_length=1, max_length=120)
+
+
+class Question(BaseModel):
+    question: str = Field(min_length=1, max_length=1000)
+    lang: Literal["en", "ta"] = "en"
+
+
+class DbCache:
+    """Every model reply is stored: the free plan allows about 100 requests a day."""
+
+    def __init__(self, url):
+        self.url = url
+
+    def get(self, key):
+        with db.connect(self.url) as conn:
+            row = conn.execute("select reply from llm_cache where key = %s", [key]).fetchone()
+        return row and row["reply"]
+
+    def __setitem__(self, key, reply):
+        with db.connect(self.url) as conn:
+            conn.execute("insert into llm_cache (key, reply) values (%s, %s) on conflict do nothing", [key, Jsonb(reply)])
 
 
 def not_found():
@@ -33,7 +56,7 @@ def create_app(database_url: str | None = None, embedder=None, llm=None) -> Fast
         with db.connect(url) as conn:
             db.apply_schema(conn)
         app.state.embedder = embedder or make_embedder()
-        app.state.llm = llm or FakeLLM()
+        app.state.llm = llm or make_llm(DbCache(url))
         yield
 
     app = FastAPI(title="PaperPilot", lifespan=lifespan)
@@ -107,5 +130,13 @@ def create_app(database_url: str | None = None, embedder=None, llm=None) -> Fast
             " returning d.id", [document_id, user]).fetchone()
         if not row:
             raise not_found()
+
+    @app.exception_handler(LLMError)
+    def llm_error(request, error):
+        return JSONResponse({"detail": str(error)}, 503)
+
+    @app.post("/subjects/{subject_id}/ask")
+    def ask(body: Question, subject=Depends(own_subject), conn=Depends(get_conn)):
+        return answer(conn, subject["id"], body.question, body.lang, app.state.llm, app.state.embedder)
 
     return app
