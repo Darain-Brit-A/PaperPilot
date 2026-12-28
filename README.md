@@ -135,7 +135,8 @@ off-topic ones. That measures the stand-in, not a language model.
 
 ## Not yet verified
 
-- Real Groq replies: the client is tested against a fake HTTP server only.
+- Groq replies were tried on the synthetic samples only (28 December 2026). The quote check proves a quote exists, not
+  that it supports the claim: one page replacement answer added a detail that the notes do not state.
 - Tamil translation quality, and Tamil questions end to end with a real model.
 - Supabase sign-in and database (JWT checks are tested with a locally generated key).
 - Any deployment. The API image was built and answered `/health` locally, but has not run on a host.
