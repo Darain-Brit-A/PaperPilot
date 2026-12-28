@@ -69,3 +69,11 @@ def test_question_is_validated(client):
     sid = subject(client)
     assert client.post(f"/subjects/{sid}/ask", json={"question": ""}).status_code == 422
     assert client.post(f"/subjects/{sid}/ask", json={"question": "q", "lang": "fr"}).status_code == 422
+
+
+def test_claim_its_quote_does_not_support_is_dropped(client, work):
+    sid = notes(client, work)
+    llm = client.app.state.llm
+    llm.supported = lambda claims: [False] * len(claims)
+    r = ask(client, sid, "What is a semaphore?")
+    assert not r["answerable"] and r["claims"] == []

@@ -45,3 +45,15 @@ def test_demo_mode_does_not_glue_a_heading_onto_a_sentence():
     chunk = {"id": 1, "page": 3, "text": "Unit 3: Deadlocks\nA race condition depends on order.\nA deadlock needs four\nconditions."}
     claims = FakeLLM().answer("What are the four conditions for deadlock?", [chunk])["claims"]
     assert [c["text"] for c in claims] == ["A deadlock needs four conditions."]
+
+
+def test_support_check_keeps_only_listed_claims():
+    calls = []
+
+    def handler(request):
+        calls.append(json.loads(request.content))
+        return ok({"supported": [1, 7]})
+
+    claims = [{"text": "added detail", "quote": "q1"}, {"text": "stated", "quote": "q2"}]
+    assert groq(handler).supported(claims) == [False, True]
+    assert calls[0]["model"] == "openai/gpt-oss-20b"

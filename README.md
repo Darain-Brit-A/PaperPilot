@@ -29,8 +29,8 @@ Docling line by line, then either chunks it (notes, never across a page) or spli
 
 How an answer is built: vector search and full-text search over the subject's notes are merged with reciprocal rank
 fusion; the model returns claims, each with a chunk id and a quote; a claim survives only if that chunk was retrieved and
-the quote occurs in it. No surviving claim means "Not in your notes". Page numbers come from the database, never from
-the model. The check proves the quote exists, not that the claim follows from it.
+the quote occurs in it, and a second, smaller model then agrees that the quote states the claim. No surviving claim means "Not in your notes". Page numbers come from the database, never from
+the model. The code check proves the quote exists. The second check is a model's judgement, so it can still be wrong.
 
 ## Run it (Windows, PowerShell)
 
@@ -136,7 +136,8 @@ off-topic ones. That measures the stand-in, not a language model.
 ## Not yet verified
 
 - Groq replies were tried on the synthetic samples only (28 December 2026). The quote check proves a quote exists, not
-  that it supports the claim: one page replacement answer added a detail that the notes do not state.
+  that it supports the claim: one page replacement answer added a detail that the notes do not state. A second model check
+  was added for this; it adds one Groq request to each answered question.
 - Tamil translation quality, and Tamil questions end to end with a real model.
 - Supabase sign-in and database (JWT checks are tested with a locally generated key).
 - Any deployment. The API image was built and answered `/health` locally, but has not run on a host.

@@ -66,6 +66,8 @@ def answer(conn, subject_id, question: str, lang: str, llm, embedder) -> dict:
     chunks = retrieve(conn, subject_id, question, embedder)
     reply = llm.answer(question, chunks) if chunks else {"answerable": False, "claims": []}
     claims = verify(reply["claims"], chunks) if reply["answerable"] else []
+    if claims:  # the quote exists; now check that it actually says what the claim says
+        claims = [c for c, ok in zip(claims, llm.supported(claims)) if ok]
     translated = False
     if lang == "ta" and claims and (tamil := llm.to_tamil([c["text"] for c in claims])):
         claims = [c | {"text": t} for c, t in zip(claims, tamil)]
